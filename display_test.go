@@ -105,3 +105,26 @@ func TestWaitForNewSocket(t *testing.T) {
 		t.Errorf("returned after %v for a new socket; want at once", d)
 	}
 }
+
+func TestDisplaySnapshot(t *testing.T) {
+	set := fakeDRM(t, map[string]string{"card1-HDMI-A-1": "connected", "card1-HDMI-A-2": "disconnected"})
+	edid := filepath.Join(drmDir, "card1-HDMI-A-1", "edid")
+	if err := os.WriteFile(edid, []byte("tv"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := displaySnapshot()
+	if again := displaySnapshot(); again != first {
+		t.Error("the snapshot changed without a change of the displays")
+	}
+	if err := os.WriteFile(edid, []byte("receiver"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second := displaySnapshot()
+	if second == first {
+		t.Error("the snapshot did not change with the EDID")
+	}
+	set("card1-HDMI-A-2", "connected")
+	if displaySnapshot() == second {
+		t.Error("the snapshot did not change with the connector state")
+	}
+}

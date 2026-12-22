@@ -49,6 +49,7 @@ service version in its telemetry.
 | `KIOSK_STOP_TIMEOUT` | A duration such as `3s`. If the client still runs this long after a stop signal, the launcher kills it. |
 | `KIOSK_CLEAN` | File patterns, separated by spaces, to delete before every start of the client. |
 | `KIOSK_POST_START` | A command with arguments, separated by spaces. The launcher runs it after every start of the client and stops it when the client exits. |
+| `KIOSK_WATCH` | `display` restarts the client when the state or the EDID of a display connector changes. Use it for the compositor (weston), which gets no hotplug events in a container. |
 | `KIOSK_AUDIO` | `hdmi` makes the connected HDMI sink the ALSA default. |
 | `KIOSK_AUDIO_SINK` | Sink names to prefer, separated by commas. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | An OTLP/HTTP collector for the metrics and the traces. The other `OTEL_*` variables work as in every OpenTelemetry SDK. |

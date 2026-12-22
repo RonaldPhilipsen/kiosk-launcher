@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -73,5 +74,63 @@ func waitForNewSocket(path string, since time.Time, timeout time.Duration) {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// inputDir holds the input devices, one entry per device, such as event3.
+var inputDir = "/sys/class/input"
+
+// displaySnapshot describes the displays: the hotplug state and the EDID
+// (the data block in which a display describes itself) of every
+// connector. It changes when a cable moves to another port, and when
+// another TV or receiver is connected to the same port.
+func displaySnapshot() string {
+	var b strings.Builder
+	paths, _ := filepath.Glob(filepath.Join(drmDir, "card*-*"))
+	for _, p := range paths {
+		status, _ := os.ReadFile(filepath.Join(p, "status"))
+		edid, _ := os.ReadFile(filepath.Join(p, "edid"))
+		b.WriteString(filepath.Base(p))
+		b.WriteByte(0)
+		b.Write(status)
+		b.WriteByte(0)
+		b.Write(edid)
+		b.WriteByte(0)
+	}
+	return b.String()
+}
+
+// inputSnapshot lists the input event devices.
+func inputSnapshot() string {
+	paths, _ := filepath.Glob(filepath.Join(inputDir, "event*"))
+	return strings.Join(paths, " ")
+}
+
+// watchDisplay restarts the child of s when the displays change. A
+// compositor learns about HDMI hotplug from udev events, and a container
+// does not get those: they stay in the network namespace of the host. A
+// compositor that starts again reads the connectors again.
+//
+// It also reports a change of the input devices. A device plugin hands
+// them to the pod at pod start only, so a new keyboard or remote needs a
+// new pod. It returns when done is closed.
+func watchDisplay(s *supervisor, done <-chan struct{}) {
+	displays, inputs := displaySnapshot(), inputSnapshot()
+	for {
+		select {
+		case <-done:
+			return
+		case <-time.After(displayPoll):
+		}
+		if now := inputSnapshot(); now != inputs {
+			inputs = now
+			log.Print("the input devices changed since the start, delete the pod to use them")
+		}
+		if now := displaySnapshot(); now != displays {
+			displays = now
+			if s.restart() {
+				log.Print("the displays changed, restarting")
+			}
+		}
 	}
 }

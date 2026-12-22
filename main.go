@@ -1,5 +1,6 @@
 // Command kiosk-launcher starts a kiosk client, such as Jellyfin Desktop or
-// Grayjay Desktop, in an image without a shell entrypoint.
+// Grayjay Desktop, or the kiosk compositor (weston), in an image without a
+// shell entrypoint.
 //
 // Usage: kiosk-launcher <client> [arguments...]
 //
@@ -38,6 +39,11 @@
 //	KIOSK_POST_START     a command with arguments, separated by spaces. The
 //	                     launcher runs it after every start of the client
 //	                     and stops it when the client exits
+//	KIOSK_WATCH          "display" restarts the client when the displays
+//	                     change: the state or the EDID of a connector.
+//	                     This is for a compositor such as weston, which
+//	                     gets no hotplug events in a container. It also
+//	                     logs a change of the input devices
 //	KIOSK_AUDIO          "hdmi" detects the connected HDMI sink and makes it
 //	                     the ALSA default in $HOME/.asoundrc
 //	KIOSK_AUDIO_SINK     sink names to prefer, separated by commas, for
@@ -136,6 +142,9 @@ func main() {
 		}
 		clean(strings.Fields(os.Getenv("KIOSK_CLEAN")))
 		configure(ctx)
+	}
+	if os.Getenv("KIOSK_WATCH") == "display" {
+		go watchDisplay(s, nil)
 	}
 	exit(supervise(s, os.Args[1:], prepare))
 }

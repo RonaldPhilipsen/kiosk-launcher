@@ -45,6 +45,7 @@ type supervisor struct {
 	exited   chan syscall.WaitStatus
 	stopping bool
 	killed   bool // the launcher killed the child after stopTimeout
+	restarts bool // the launcher stopped the child to start it again
 }
 
 func newSupervisor() *supervisor {
@@ -80,7 +81,7 @@ func (s *supervisor) reap() {
 			s.exited <- ws
 		case s.hook:
 			s.hook = 0
-			if !ws.Exited() || ws.ExitStatus() != 0 {
+			if (!ws.Exited() || ws.ExitStatus() != 0) && len(postStart) > 0 {
 				log.Printf("%s %s", postStart[0], describe(ws))
 			}
 		}
@@ -115,6 +116,40 @@ func (s *supervisor) kill() {
 	log.Printf("the client did not stop within %s, killing it", stopTimeout)
 	s.killed = true
 	_ = syscall.Kill(s.child, syscall.SIGKILL)
+}
+
+// restart stops the child, so that supervise starts it again at once. It
+// reports whether a child ran. A child that ignores SIGTERM is killed after
+// stopTimeout, if that is set.
+func (s *supervisor) restart() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.child == 0 || s.stopping {
+		return false
+	}
+	s.restarts = true
+	child := s.child
+	_ = syscall.Kill(child, syscall.SIGTERM)
+	if stopTimeout > 0 {
+		time.AfterFunc(stopTimeout, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.child == child {
+				_ = syscall.Kill(child, syscall.SIGKILL)
+			}
+		})
+	}
+	return true
+}
+
+// restarted reports whether restart stopped the child, and clears the
+// mark.
+func (s *supervisor) restarted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.restarts
+	s.restarts = false
+	return r
 }
 
 // start starts argv as the child.
@@ -174,7 +209,8 @@ func (s *supervisor) stopHook() {
 // exit code for the launcher. A crash, or a client that loses its Wayland
 // display (Qt exits with code 1), leads to a restart after a delay. With
 // restartAlways, an exit with code 0 leads to a restart too: Grayjay exits
-// with code 0 when it loses its display.
+// with code 0 when it loses its display. After restart, the next start
+// follows at once, whatever the exit status.
 //
 // Every start is a trace: the span "client.start" covers the restart
 // delay, prepare and the start of the client, and ends once it runs.
@@ -208,6 +244,9 @@ func supervise(s *supervisor, argv []string, prepare func(context.Context)) int 
 			return 0 // a stop on request, as after SIGTERM
 		case s.isStopping():
 			return exitCode(ws)
+		case s.restarted():
+			delay = 0
+			continue
 		case ws.Exited() && ws.ExitStatus() == 0 && !restartAlways:
 			return 0
 		}

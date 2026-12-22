@@ -14,6 +14,20 @@ import (
 // One supervisor for all tests: each one reaps every child of the process.
 var testSupervisor = sync.OnceValue(newSupervisor)
 
+// setPostStart sets postStart for one test. The lock keeps reap out, which
+// reads postStart when the command of an earlier test exits.
+func setPostStart(t *testing.T, command []string) {
+	t.Helper()
+	s := testSupervisor()
+	set := func(c []string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		postStart = c
+	}
+	set(command)
+	t.Cleanup(func() { set(nil) })
+}
+
 func fastRestarts(t *testing.T) {
 	t.Helper()
 	oldMin, oldMax := restartMin, restartMax
@@ -234,8 +248,7 @@ func TestSupervisePostStart(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho x >> "+started+"\necho $$ > "+pidFile+"\nexec sleep 60\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	postStart = []string{hook}
-	t.Cleanup(func() { postStart = nil })
+	setPostStart(t, []string{hook})
 	// The client waits for the command, exits with 1, and on its second
 	// run with 0.
 	script := `n=$(cat "$1" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$1"
@@ -267,10 +280,61 @@ exit 1`
 }
 
 func TestSupervisePostStartMissing(t *testing.T) {
-	postStart = []string{"/nonexistent/command"}
-	t.Cleanup(func() { postStart = nil })
+	setPostStart(t, []string{"/nonexistent/command"})
 	code := supervise(testSupervisor(), []string{"/bin/sh", "-c", "exit 0"}, func(context.Context) {})
 	if code != 0 {
 		t.Errorf("supervise() = %d; want 0: the client runs without the command", code)
+	}
+}
+
+func TestWatchDisplayRestarts(t *testing.T) {
+	fastRestarts(t)
+	set := fakeDRM(t, map[string]string{"card1-HDMI-A-1": "connected", "card1-HDMI-A-2": "disconnected"})
+	s := testSupervisor()
+	stop := make(chan struct{})
+	watched := make(chan struct{})
+	go func() { watchDisplay(s, stop); close(watched) }()
+	// Before the cleanup of fakeDRM puts the real directory back.
+	defer func() { close(stop); <-watched }()
+	count := filepath.Join(t.TempDir(), "count")
+	// Every run stays until SIGTERM. The third run exits with 0 by itself.
+	script := `n=$(cat "$1" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$1"
+[ $n -ge 3 ] && exit 0
+trap 'exit 7' TERM
+while :; do sleep 0.02; done`
+	done := make(chan int)
+	go func() {
+		done <- supervise(s, []string{"/bin/sh", "-c", script, "sh", count}, func(context.Context) {})
+	}()
+	runs := func() string {
+		b, _ := os.ReadFile(count)
+		return strings.TrimSpace(string(b))
+	}
+	waitRuns := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for runs() != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("runs = %q; want %q", runs(), want)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitRuns("1")
+	time.Sleep(50 * time.Millisecond) // the shell sets its trap
+	set("card1-HDMI-A-2", "connected")
+	waitRuns("2")
+	time.Sleep(50 * time.Millisecond)
+	set("card1-HDMI-A-1", "disconnected")
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("supervise() = %d; want 0", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("supervise did not return")
+	}
+	if got := runs(); got != "3" {
+		t.Errorf("runs = %q; want 3", got)
 	}
 }
