@@ -1,7 +1,7 @@
-// Command launcher starts a kiosk client, such as Jellyfin Desktop or
+// Command kiosk-launcher starts a kiosk client, such as Jellyfin Desktop or
 // Grayjay Desktop, in an image without a shell entrypoint.
 //
-// Usage: launcher <client> [arguments...]
+// Usage: kiosk-launcher <client> [arguments...]
 //
 // It runs the client as its child. Before every start of the client it
 // waits for a connected display (a DRM connector with a TV or receiver on)

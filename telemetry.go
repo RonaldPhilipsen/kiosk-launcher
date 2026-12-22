@@ -24,7 +24,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// version is the image version, set at build time.
+// version is the version of the image that holds the launcher. The image
+// build sets it with -ldflags "-X main.version=<version>".
 var version = "devel"
 
 // serviceName is the default OpenTelemetry service name: the file name of

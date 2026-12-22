@@ -1,4 +1,4 @@
-module launcher
+module git.rphilipsen.nl/ronald245/kiosk-launcher
 
 go 1.27.3
 
