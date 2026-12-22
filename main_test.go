@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -48,5 +49,23 @@ func TestWaitForSocket(t *testing.T) {
 	defer l.Close()
 	if !waitForSocket(path, time.Second) {
 		t.Fatal("expected the socket to be found")
+	}
+}
+
+func TestClean(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"SingletonLock", "SingletonCookie", "Cookies"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A dangling link, as Chromium's lock is.
+	if err := os.Symlink("host-42", filepath.Join(dir, "SingletonSocket")); err != nil {
+		t.Fatal(err)
+	}
+	clean([]string{filepath.Join(dir, "Singleton*"), filepath.Join(dir, "none*"), "[bad"})
+	left, _ := os.ReadDir(dir)
+	if len(left) != 1 || left[0].Name() != "Cookies" {
+		t.Errorf("after clean: %v; want only Cookies", left)
 	}
 }

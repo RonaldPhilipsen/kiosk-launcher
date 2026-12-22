@@ -30,12 +30,18 @@ var restartAlways bool
 // catches both signals and keeps running.
 var stopTimeout time.Duration
 
+// postStart is a command that supervise runs after every start of the
+// client, next to it. It is stopped when the client exits. Grayjay uses it
+// to install its plugins.
+var postStart []string
+
 // supervisor runs one child at a time and reaps every process that ends
 // up under it. As PID 1 it inherits the orphans of the client, such as
 // Chromium helpers, and must reap them.
 type supervisor struct {
 	mu       sync.Mutex
 	child    int // pid of the running child, 0 if none
+	hook     int // pid of the running postStart command, 0 if none
 	exited   chan syscall.WaitStatus
 	stopping bool
 	killed   bool // the launcher killed the child after stopTimeout
@@ -68,9 +74,15 @@ func (s *supervisor) reap() {
 		if pid <= 0 || err != nil {
 			return
 		}
-		if pid == s.child {
+		switch pid {
+		case s.child:
 			s.child = 0
 			s.exited <- ws
+		case s.hook:
+			s.hook = 0
+			if !ws.Exited() || ws.ExitStatus() != 0 {
+				log.Printf("%s %s", postStart[0], describe(ws))
+			}
 		}
 	}
 }
@@ -127,6 +139,36 @@ func (s *supervisor) wait(p *os.Process) syscall.WaitStatus {
 	return ws
 }
 
+// startHook starts the postStart command. A failure is logged: the client
+// runs without it.
+func (s *supervisor) startHook() {
+	if len(postStart) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := os.StartProcess(postStart[0], postStart, &os.ProcAttr{
+		Env:   os.Environ(),
+		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
+	})
+	if err != nil {
+		log.Printf("start %s: %v", postStart[0], err)
+		return
+	}
+	s.hook = p.Pid
+	_ = p.Release() // reap collects it
+}
+
+// stopHook kills a postStart command that still runs. The lock keeps reap
+// out, so the pid is not one that the kernel gave to another process.
+func (s *supervisor) stopHook() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hook != 0 {
+		_ = syscall.Kill(s.hook, syscall.SIGKILL)
+	}
+}
+
 // supervise runs prepare and then argv, again and again, until argv exits
 // with code 0 or the supervisor gets SIGTERM or SIGINT. It returns the
 // exit code for the launcher. A crash, or a client that loses its Wayland
@@ -157,7 +199,9 @@ func supervise(s *supervisor, argv []string, prepare func(context.Context)) int 
 		span.End()
 		recordStart(ctx)
 		start := time.Now()
+		s.startHook()
 		ws := s.wait(p)
+		s.stopHook()
 		recordExit(ctx, ws)
 		switch {
 		case s.wasKilled():

@@ -31,6 +31,13 @@
 //	KIOSK_STOP_TIMEOUT   a duration such as "3s": if the client still runs
 //	                     this long after SIGTERM or SIGINT, the launcher
 //	                     kills it. Grayjay catches both and keeps running
+//	KIOSK_CLEAN          file patterns, separated by spaces, that the
+//	                     launcher deletes before every start of the
+//	                     client, for example the lock that a killed
+//	                     Chromium leaves in its profile
+//	KIOSK_POST_START     a command with arguments, separated by spaces. The
+//	                     launcher runs it after every start of the client
+//	                     and stops it when the client exits
 //	KIOSK_AUDIO          "hdmi" detects the connected HDMI sink and makes it
 //	                     the ALSA default in $HOME/.asoundrc
 //	KIOSK_AUDIO_SINK     sink names to prefer, separated by commas, for
@@ -89,6 +96,7 @@ func main() {
 			log.Fatalf("KIOSK_STOP_TIMEOUT: %v", err)
 		}
 	}
+	postStart = strings.Fields(os.Getenv("KIOSK_POST_START"))
 	s := newSupervisor()
 	if err := setupTelemetry(context.Background()); err != nil {
 		log.Printf("telemetry: %v, continuing without it", err)
@@ -126,9 +134,29 @@ func main() {
 			waitForSocket(socket, 0)
 			span.End()
 		}
+		clean(strings.Fields(os.Getenv("KIOSK_CLEAN")))
 		configure(ctx)
 	}
 	exit(supervise(s, os.Args[1:], prepare))
+}
+
+// clean deletes the files that match the patterns. Chromium keeps a lock in
+// its profile, a link named after the host and the process. A Chromium that
+// was killed leaves it, and the next one, in a new container, takes the
+// profile for one in use and does not start.
+func clean(patterns []string) {
+	for _, pattern := range patterns {
+		paths, err := filepath.Glob(pattern)
+		if err != nil {
+			log.Printf("KIOSK_CLEAN %s: %v", pattern, err)
+			continue
+		}
+		for _, path := range paths {
+			if err := os.Remove(path); err != nil {
+				log.Printf("KIOSK_CLEAN: %v", err)
+			}
+		}
+	}
 }
 
 // configure makes the detected HDMI output the ALSA default, and writes the

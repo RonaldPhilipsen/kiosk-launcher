@@ -224,3 +224,53 @@ func TestExitCode(t *testing.T) {
 		}
 	}
 }
+
+func TestSupervisePostStart(t *testing.T) {
+	fastRestarts(t)
+	dir := t.TempDir()
+	started, pidFile, count := filepath.Join(dir, "started"), filepath.Join(dir, "pid"), filepath.Join(dir, "count")
+	// The command notes every start and its pid, and then stays.
+	hook := filepath.Join(dir, "hook")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho x >> "+started+"\necho $$ > "+pidFile+"\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	postStart = []string{hook}
+	t.Cleanup(func() { postStart = nil })
+	// The client waits for the command, exits with 1, and on its second
+	// run with 0.
+	script := `n=$(cat "$1" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$1"
+while [ "$(wc -l < "$2" 2>/dev/null || echo 0)" -lt $n ]; do sleep 0.02; done
+[ $n -ge 2 ] && exit 0
+exit 1`
+	code := supervise(testSupervisor(), []string{"/bin/sh", "-c", script, "sh", count, started}, func(context.Context) {})
+	if code != 0 {
+		t.Errorf("supervise() = %d; want 0", code)
+	}
+	if data, _ := os.ReadFile(started); strings.Count(string(data), "x") != 2 {
+		t.Errorf("the command started %d times; want 2, once per start of the client", strings.Count(string(data), "x"))
+	}
+	// The last command is stopped with the client.
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := func() bool {
+		_, err := os.Stat("/proc/" + strings.TrimSpace(string(data)))
+		return err != nil
+	}
+	for i := 0; i < 100 && !gone(); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !gone() {
+		t.Errorf("the command still runs after the client exited")
+	}
+}
+
+func TestSupervisePostStartMissing(t *testing.T) {
+	postStart = []string{"/nonexistent/command"}
+	t.Cleanup(func() { postStart = nil })
+	code := supervise(testSupervisor(), []string{"/bin/sh", "-c", "exit 0"}, func(context.Context) {})
+	if code != 0 {
+		t.Errorf("supervise() = %d; want 0: the client runs without the command", code)
+	}
+}
