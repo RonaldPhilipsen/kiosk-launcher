@@ -64,4 +64,10 @@ go vet ./...
 go test ./...
 ```
 
-To release, push a tag such as `v1.0.1` on `main`.
+## Release
+
+The `Release` workflow on Forgejo makes the versions. After a merge to
+`main`, semVersie reads the commit messages since the last tag: `fix:`
+gives a patch version, `feat:` a minor version, and `!` (a breaking change)
+a major version. The workflow then creates the release and its tag on
+Forgejo, and copies the release to the GitHub mirror.
